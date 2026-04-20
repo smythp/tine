@@ -228,9 +228,13 @@ def _cmd_screenshot(args):
     cache = tine.refs.load_ref_cache(_ref_cache_path())
     real_refs = {k: v for k, v in cache.items() if k != '_app'} if cache else {}
     app_name = cache.get('_app', '') if cache else ''
+    windows = None
 
     if args.annotate and real_refs:
-        offset = _resolve_window_offset(app_name)
+        try:
+            windows = tine.screenshot.list_windows()
+        except Exception:
+            pass
 
         adjusted = {}
         for ref_id, ref_data in real_refs.items():
@@ -241,6 +245,11 @@ def _cmd_screenshot(args):
             adjusted_data['bbox'] = bbox
             coord_space = bbox.get('coord', 'window')
             if coord_space != 'screen':
+                frame_name = ref_data.get('frame_name', '')
+                offset = _resolve_window_offset(
+                    app_name, windows=windows,
+                    title=frame_name or None,
+                )
                 bbox['x'] = _safe_coord(bbox.get('x', 0)) + offset[0]
                 bbox['y'] = _safe_coord(bbox.get('y', 0)) + offset[1]
             adjusted[ref_id] = adjusted_data
@@ -260,10 +269,21 @@ def _cmd_screenshot(args):
             assign_text_refs, dedup_against_atspi, detect_text,
             next_text_ref_index,
         )
-        offset = _resolve_window_offset(app_name) if app_name else (0, 0)
+        if windows is None and app_name:
+            try:
+                windows = tine.screenshot.list_windows()
+            except Exception:
+                pass
+        offset = _resolve_window_offset(app_name, windows=windows) if app_name else (0, 0)
+
+        def _resolve_for_frame(frame_name):
+            return _resolve_window_offset(app_name, windows=windows,
+                                          title=frame_name or None)
+
         detections = detect_text(path, scale=args.scale)
         detections = dedup_against_atspi(
             detections, cache or {}, window_offset=offset, scale=args.scale,
+            resolve_offset=_resolve_for_frame,
         )
         merged = dict(cache) if cache else {}
         start_index = next_text_ref_index(merged)
@@ -314,7 +334,9 @@ def _cmd_click(args):
             verify_before = None
         else:
             app_name = cache.get('_app', '')
-            offset = _resolve_window_offset(app_name)
+            ref_data = cache[target]
+            frame_name = ref_data.get('frame_name', '') if isinstance(ref_data, dict) else ''
+            offset = _resolve_window_offset(app_name, title=frame_name or None)
             # Capture a before-click AT-SPI2 hash so we can warn if the
             # click lands somewhere that doesn't change the tree at all.
             verify_before = _verify_click_before(app_name)

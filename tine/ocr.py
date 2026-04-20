@@ -279,7 +279,7 @@ def verify_atspi_coords(atspi_cache, text_detections, window_offset=(0, 0),
 
 
 def dedup_against_atspi(text_detections, atspi_cache, window_offset=(0, 0),
-                        scale=1.0):
+                        scale=1.0, resolve_offset=None):
     """Drop OCR detections whose text is already covered by an AT-SPI2 ref.
 
     An OCR detection is suppressed when its center falls inside a named
@@ -294,10 +294,12 @@ def dedup_against_atspi(text_detections, atspi_cache, window_offset=(0, 0),
     Args:
         text_detections: List from detect_text().
         atspi_cache: Ref cache from tine.tree.assign_refs (may contain _app).
-        window_offset: (x, y) offset to add to window-relative AT-SPI2 bboxes
-            so they share a coord space with screen-absolute OCR bboxes.
+        window_offset: (x, y) default offset for refs without frame_name.
         scale: Display scale factor — unused here (both inputs already in
             logical coords) but kept in the signature for future use.
+        resolve_offset: Optional callable(frame_name) -> (x, y). When
+            provided and a ref has a frame_name, this is used instead of
+            window_offset for per-window accuracy.
 
     Returns:
         Filtered list (same shape as text_detections).
@@ -318,9 +320,14 @@ def dedup_against_atspi(text_detections, atspi_cache, window_offset=(0, 0),
         if coord == 'screen':
             abs_bbox = dict(bbox)
         else:
+            frame_name = entry.get('frame_name', '')
+            if resolve_offset and frame_name:
+                off = resolve_offset(frame_name)
+            else:
+                off = window_offset
             abs_bbox = dict(bbox)
-            abs_bbox['x'] = bbox.get('x', 0) + window_offset[0]
-            abs_bbox['y'] = bbox.get('y', 0) + window_offset[1]
+            abs_bbox['x'] = bbox.get('x', 0) + off[0]
+            abs_bbox['y'] = bbox.get('y', 0) + off[1]
         named_refs.append((normalize_text(name), abs_bbox))
 
     if not named_refs:

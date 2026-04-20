@@ -47,10 +47,15 @@ def _pick_best_match(matches):
     return (_safe_coord(w.get('x')), _safe_coord(w.get('y')))
 
 
-def resolve_window_offset(app_name, windows=None):
+def resolve_window_offset(app_name, windows=None, *, title=None):
     """Match ``app_name`` against the window list, returning its (x, y) origin.
 
+    When ``title`` is provided (from a ref's frame_name), an exact title match
+    is attempted first. This disambiguates multiple windows of the same app
+    (e.g. two Firefox windows with different page titles).
+
     Matching order:
+      0. Exact window title match (when title is given)
       1. Normalized wm_class substring match
       2. Normalized app_id substring match
       3. Raw title substring match (case-insensitive, last resort)
@@ -62,12 +67,14 @@ def resolve_window_offset(app_name, windows=None):
         windows: Optional pre-fetched window list. If omitted, list_windows()
             is called. Pass this if you already have the list to avoid a
             second D-Bus round-trip.
+        title: Optional window title from a ref's frame_name. When provided,
+            exact title matching is tried before app_name matching.
 
     Returns:
         Tuple ``(x, y)``. Falls back to ``(0, 0)`` with a stderr warning when
         nothing matches or the window list can't be fetched.
     """
-    if not app_name:
+    if not app_name and not title:
         print('Warning: empty _app, cannot resolve window offset — using (0, 0)',
               file=sys.stderr)
         return (0, 0)
@@ -80,7 +87,17 @@ def resolve_window_offset(app_name, windows=None):
                   file=sys.stderr)
             return (0, 0)
 
-    app_norm = normalize_app_name(app_name)
+    if title:
+        title_lower = title.lower()
+        exact = [w for w in windows if w.get('title', '').lower() == title_lower]
+        if len(exact) == 1:
+            return (_safe_coord(exact[0].get('x')), _safe_coord(exact[0].get('y')))
+        if len(exact) > 1:
+            print(f'Warning: {len(exact)} windows match title "{title}" '
+                  '— using focused', file=sys.stderr)
+            return _pick_best_match(exact)
+
+    app_norm = normalize_app_name(app_name or '')
 
     if app_norm:
         matches = [w for w in windows

@@ -922,3 +922,70 @@ class TestRefCachePersistence:
         from tine.refs import load_ref_cache
         loaded = load_ref_cache(str(tmp_path / 'nonexistent.json'))
         assert loaded == {}
+
+
+class TestFrameNameInRefCache:
+    """assign_refs should carry frame_name into ref_cache entries."""
+
+    def test_frame_name_present_in_ref_cache(self):
+        from tine.tree import collapse_containers, assign_refs
+        tree = make_node('application', 'Firefox', children=[
+            make_node('frame', 'Reddit — Firefox', children=[
+                make_node('link', 'Post Title',
+                          bbox={'x': 10, 'y': 20, 'w': 200, 'h': 18},
+                          actions=['jump']),
+            ]),
+        ])
+        tree['children'][0]['frame_name'] = 'Reddit — Firefox'
+        tree['children'][0]['children'][0]['frame_name'] = 'Reddit — Firefox'
+
+        collapsed = collapse_containers(tree)
+        _, ref_cache = assign_refs(collapsed)
+
+        refs_with_frame = [v for v in ref_cache.values()
+                           if isinstance(v, dict) and v.get('frame_name')]
+        assert len(refs_with_frame) > 0
+        assert refs_with_frame[0]['frame_name'] == 'Reddit — Firefox'
+
+    def test_no_frame_name_when_absent(self):
+        from tine.tree import collapse_containers, assign_refs
+        tree = make_node('application', 'Calculator', children=[
+            make_node('frame', 'Calculator', children=[
+                make_node('push button', '7',
+                          bbox={'x': 10, 'y': 20, 'w': 50, 'h': 50},
+                          actions=['click']),
+            ]),
+        ])
+        collapsed = collapse_containers(tree)
+        _, ref_cache = assign_refs(collapsed)
+
+        for v in ref_cache.values():
+            if isinstance(v, dict):
+                assert 'frame_name' not in v
+
+    def test_multi_window_refs_carry_distinct_frame_names(self):
+        from tine.tree import collapse_containers, assign_refs
+        tree = make_node('application', 'Firefox', children=[
+            make_node('frame', 'Reddit — Firefox', children=[
+                make_node('link', 'Post A',
+                          bbox={'x': 10, 'y': 20, 'w': 200, 'h': 18},
+                          actions=['jump']),
+            ]),
+            make_node('frame', 'Wikipedia — Firefox', children=[
+                make_node('link', 'Article B',
+                          bbox={'x': 10, 'y': 20, 'w': 200, 'h': 18},
+                          actions=['jump']),
+            ]),
+        ])
+        tree['children'][0]['frame_name'] = 'Reddit — Firefox'
+        tree['children'][0]['children'][0]['frame_name'] = 'Reddit — Firefox'
+        tree['children'][1]['frame_name'] = 'Wikipedia — Firefox'
+        tree['children'][1]['children'][0]['frame_name'] = 'Wikipedia — Firefox'
+
+        collapsed = collapse_containers(tree)
+        _, ref_cache = assign_refs(collapsed)
+
+        frame_names = {v['frame_name'] for v in ref_cache.values()
+                       if isinstance(v, dict) and v.get('frame_name')}
+        assert 'Reddit — Firefox' in frame_names
+        assert 'Wikipedia — Firefox' in frame_names

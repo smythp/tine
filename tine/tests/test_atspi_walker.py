@@ -233,6 +233,73 @@ class TestMultipleFrames:
         assert link_b['bbox']['x'] == 90 and link_b['bbox']['y'] == 160
 
 
+class TestFrameName:
+    def test_frame_name_threaded_to_descendants(self):
+        leaf = FakeNode(role='link', name='Click me',
+                        window_extents=(50, 100, 80, 20))
+        frame = FakeNode(role='frame', name='Reddit — Mozilla Firefox',
+                         window_extents=(0, 0, 1280, 777),
+                         children=[leaf])
+        app = FakeNode(role='application', name='Firefox',
+                       children=[frame])
+
+        tree = _run(app)
+        link = tree['children'][0]['children'][0]
+        assert link.get('frame_name') == 'Reddit — Mozilla Firefox'
+
+    def test_frame_itself_carries_frame_name(self):
+        frame = FakeNode(role='frame', name='Reddit — Mozilla Firefox',
+                         window_extents=(0, 0, 1280, 777))
+        app = FakeNode(role='application', name='Firefox',
+                       children=[frame])
+
+        tree = _run(app)
+        assert tree['children'][0].get('frame_name') == 'Reddit — Mozilla Firefox'
+
+    def test_multi_window_distinct_frame_names(self):
+        leaf_a = FakeNode(role='link', name='A',
+                          window_extents=(50, 100, 80, 20))
+        frame_a = FakeNode(role='frame', name='Reddit — Mozilla Firefox',
+                           window_extents=(26, 23, 1280, 777),
+                           children=[leaf_a])
+        leaf_b = FakeNode(role='link', name='B',
+                          window_extents=(50, 100, 80, 20))
+        frame_b = FakeNode(role='frame', name='Wikipedia — Mozilla Firefox',
+                           window_extents=(10, 40, 1280, 777),
+                           children=[leaf_b])
+        app = FakeNode(role='application', name='Firefox',
+                       children=[frame_a, frame_b])
+
+        tree = _run(app)
+        assert tree['children'][0]['children'][0]['frame_name'] == 'Reddit — Mozilla Firefox'
+        assert tree['children'][1]['children'][0]['frame_name'] == 'Wikipedia — Mozilla Firefox'
+
+    def test_application_node_has_no_frame_name(self):
+        frame = FakeNode(role='frame', name='win',
+                         window_extents=(0, 0, 800, 600))
+        app = FakeNode(role='application', name='Firefox',
+                       children=[frame])
+
+        tree = _run(app)
+        assert 'frame_name' not in tree
+
+    def test_frame_name_threaded_to_deep_descendants(self):
+        grandchild = FakeNode(role='push button', name='Go',
+                              window_extents=(100, 200, 50, 30))
+        middle = FakeNode(role='panel', name='',
+                          window_extents=(50, 50, 400, 400),
+                          children=[grandchild])
+        frame = FakeNode(role='frame', name='Page Title — Firefox',
+                         window_extents=(26, 23, 1280, 777),
+                         children=[middle])
+        app = FakeNode(role='application', name='Firefox',
+                       children=[frame])
+
+        tree = _run(app)
+        btn = tree['children'][0]['children'][0]['children'][0]
+        assert btn['frame_name'] == 'Page Title — Firefox'
+
+
 class TestDeepDescendants:
     def test_grandchild_bbox_uses_frame_not_parent_origin(self):
         """A deeply nested element's bbox is relative to the FRAME, not to

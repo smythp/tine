@@ -200,6 +200,9 @@ def assign_refs(tree):
             actions = node.get('actions', [])
             if actions:
                 entry['actions'] = actions
+            frame_name = node.get('frame_name', '')
+            if frame_name:
+                entry['frame_name'] = frame_name
             ref_cache[ref_id] = entry
 
         # Recurse into children

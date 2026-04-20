@@ -38,7 +38,7 @@ def _window_origin(node):
     return (0, 0)
 
 
-def _walk(node, depth=0, frame_origin=(0, 0)):
+def _walk(node, depth=0, frame_origin=(0, 0), frame_name=''):
     """Recursively walk an AT-SPI2 node, returning a dict.
 
     frame_origin is the WINDOW-coord origin of the current subtree's top-level
@@ -46,6 +46,10 @@ def _walk(node, depth=0, frame_origin=(0, 0)):
     add the compositor's real window offset uniformly, regardless of whether
     the toolkit reports frame.WINDOW as (0, 0) (GTK4) or as a non-zero fake
     value (Firefox; see finding-20260418-3ff1).
+
+    frame_name is the AT-SPI name of the ancestor frame (window title). Carried
+    into the output so downstream can match refs to specific compositor windows
+    in multi-window scenarios.
     """
     _walk._count += 1
     if _walk._count > MAX_NODES:
@@ -104,11 +108,14 @@ def _walk(node, depth=0, frame_origin=(0, 0)):
             try:
                 child = node.get_child_at_index(i)
                 if child:
-                    child_frame_origin = (
-                        _window_origin(child) if role == 'application'
-                        else frame_origin
-                    )
-                    child_dict = _walk(child, depth + 1, child_frame_origin)
+                    if role == 'application':
+                        child_frame_origin = _window_origin(child)
+                        child_frame_name = child.get_name() or ''
+                    else:
+                        child_frame_origin = frame_origin
+                        child_frame_name = frame_name
+                    child_dict = _walk(child, depth + 1, child_frame_origin,
+                                       child_frame_name)
                     if child_dict is not None:
                         child_dict['child_index'] = i
                         children.append(child_dict)
@@ -117,7 +124,7 @@ def _walk(node, depth=0, frame_origin=(0, 0)):
     except Exception:
         pass
 
-    return {
+    result = {
         'role': role,
         'name': name,
         'bbox': bbox,
@@ -125,6 +132,9 @@ def _walk(node, depth=0, frame_origin=(0, 0)):
         'actions': actions,
         'children': children,
     }
+    if frame_name:
+        result['frame_name'] = frame_name
+    return result
 
 
 def main():

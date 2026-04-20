@@ -67,3 +67,81 @@ class TestResolveWindowOffset:
                     'wm_class': '', 'app_id': '',
                     'x': 42, 'y': 24, 'focused': True}]
         assert wo.resolve_window_offset('Reddit', windows=windows) == (42, 24)
+
+
+class TestTitleBasedResolution:
+    """Multi-window scenarios where title= disambiguates windows."""
+
+    def test_title_picks_correct_window(self):
+        windows = [
+            {'title': 'Reddit — Mozilla Firefox', 'wm_class': 'firefox',
+             'x': 320, 'y': 168, 'focused': True},
+            {'title': 'Wikipedia — Mozilla Firefox', 'wm_class': 'firefox',
+             'x': 370, 'y': 218, 'focused': False},
+        ]
+        assert wo.resolve_window_offset(
+            'firefox', windows=windows,
+            title='Wikipedia — Mozilla Firefox',
+        ) == (370, 218)
+
+    def test_title_picks_non_focused(self):
+        windows = [
+            {'title': 'Reddit — Mozilla Firefox', 'wm_class': 'firefox',
+             'x': 320, 'y': 168, 'focused': True},
+            {'title': 'Wikipedia — Mozilla Firefox', 'wm_class': 'firefox',
+             'x': 370, 'y': 218, 'focused': False},
+        ]
+        result = wo.resolve_window_offset(
+            'firefox', windows=windows,
+            title='Reddit — Mozilla Firefox',
+        )
+        assert result == (320, 168)
+
+    def test_title_no_match_falls_through_to_app(self):
+        windows = [
+            {'title': 'Reddit — Mozilla Firefox', 'wm_class': 'firefox',
+             'x': 320, 'y': 168, 'focused': True},
+        ]
+        result = wo.resolve_window_offset(
+            'firefox', windows=windows,
+            title='Nonexistent Page — Mozilla Firefox',
+        )
+        assert result == (320, 168)
+
+    def test_duplicate_titles_warns_and_picks_focused(self, capsys):
+        windows = [
+            {'title': 'Same Page — Mozilla Firefox', 'wm_class': 'firefox',
+             'x': 100, 'y': 50, 'focused': False},
+            {'title': 'Same Page — Mozilla Firefox', 'wm_class': 'firefox',
+             'x': 200, 'y': 80, 'focused': True},
+        ]
+        result = wo.resolve_window_offset(
+            'firefox', windows=windows,
+            title='Same Page — Mozilla Firefox',
+        )
+        assert result == (200, 80)
+        err = capsys.readouterr().err
+        assert '2 windows match title' in err
+
+    def test_title_none_skips_title_matching(self):
+        windows = [
+            {'title': 'Reddit — Mozilla Firefox', 'wm_class': 'firefox',
+             'x': 320, 'y': 168, 'focused': False},
+            {'title': 'Wikipedia — Mozilla Firefox', 'wm_class': 'firefox',
+             'x': 370, 'y': 218, 'focused': True},
+        ]
+        result = wo.resolve_window_offset(
+            'firefox', windows=windows, title=None,
+        )
+        assert result == (370, 218)
+
+    def test_title_case_insensitive(self):
+        windows = [
+            {'title': 'Reddit — Mozilla Firefox', 'wm_class': 'firefox',
+             'x': 320, 'y': 168, 'focused': False},
+        ]
+        result = wo.resolve_window_offset(
+            'firefox', windows=windows,
+            title='reddit — mozilla firefox',
+        )
+        assert result == (320, 168)
