@@ -79,16 +79,28 @@ def _run_ocr(screenshot_path, ref_cache, scale, app_name):
         next_text_ref_index, verify_atspi_coords,
     )
     from tine.window_offset import resolve_window_offset
+    import tine.screenshot
 
-    window_offset = resolve_window_offset(app_name)
+    try:
+        windows = tine.screenshot.list_windows()
+    except Exception:
+        windows = None
+    window_offset = resolve_window_offset(app_name, windows=windows)
+
+    def _resolve_for_frame(frame_name):
+        return resolve_window_offset(app_name, windows=windows,
+                                     title=frame_name or None)
+
     detections = detect_text(screenshot_path, scale=scale)
 
     verify_atspi_coords(
         ref_cache, detections, window_offset=window_offset,
+        resolve_offset=_resolve_for_frame,
     )
 
     kept = dedup_against_atspi(
         detections, ref_cache, window_offset=window_offset, scale=scale,
+        resolve_offset=_resolve_for_frame,
     )
     start_index = next_text_ref_index(ref_cache)
     text_refs = assign_text_refs(kept, start_index=start_index)

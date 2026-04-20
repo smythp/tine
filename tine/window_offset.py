@@ -113,10 +113,11 @@ def resolve_window_offset(app_name, windows=None, *, title=None):
         if matches:
             return _pick_best_match(matches)
 
-    app_lower = app_name.lower()
-    matches = [w for w in windows if app_lower in w.get('title', '').lower()]
-    if matches:
-        return _pick_best_match(matches)
+    app_lower = (app_name or '').lower()
+    if app_lower:
+        matches = [w for w in windows if app_lower in w.get('title', '').lower()]
+        if matches:
+            return _pick_best_match(matches)
 
     print(f'Warning: no window match for "{app_name}" — using offset (0, 0)',
           file=sys.stderr)

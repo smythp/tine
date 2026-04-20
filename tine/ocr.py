@@ -183,7 +183,7 @@ def _abs_bbox_center(bbox, window_offset):
 
 
 def verify_atspi_coords(atspi_cache, text_detections, window_offset=(0, 0),
-                        tolerance=COORD_VERIFY_TOLERANCE):
+                        tolerance=COORD_VERIFY_TOLERANCE, resolve_offset=None):
     """Cross-check named AT-SPI2 refs against OCR detections.
 
     For each named AT-SPI2 ref, look for OCR detections with the same
@@ -203,11 +203,12 @@ def verify_atspi_coords(atspi_cache, text_detections, window_offset=(0, 0),
     Args:
         atspi_cache: Ref cache from assign_refs (may contain _app).
         text_detections: List from detect_text().
-        window_offset: (x, y) offset to add to window-relative AT-SPI2
-            bboxes so they share a coord space with screen-absolute OCR
-            bboxes.
+        window_offset: (x, y) default offset for refs without frame_name.
         tolerance: Maximum center-to-center distance (pixels) for a
             matched pair to count as ``true``.
+        resolve_offset: Optional callable(frame_name) -> (x, y). When
+            provided and a ref has a frame_name, this is used instead of
+            window_offset for per-window accuracy.
 
     Side effect: each disputed detection also gets a
     ``_disputed_ref_id`` field set to the AT-SPI2 ref id it disputes.
@@ -238,7 +239,12 @@ def verify_atspi_coords(atspi_cache, text_detections, window_offset=(0, 0),
         norm = normalize_text(name)
         if not norm:
             continue
-        center = _abs_bbox_center(bbox, window_offset)
+        frame_name = entry.get('frame_name', '')
+        if resolve_offset and frame_name:
+            off = resolve_offset(frame_name)
+        else:
+            off = window_offset
+        center = _abs_bbox_center(bbox, off)
         refs_by_name.setdefault(norm, []).append((ref_id, center, entry))
 
     dets_by_text = {}

@@ -145,3 +145,15 @@ class TestTitleBasedResolution:
             title='reddit — mozilla firefox',
         )
         assert result == (320, 168)
+
+    def test_empty_app_with_unmatched_title_does_not_match_all(self, capsys):
+        """Empty app_name + unmatched title should return (0,0), not pick
+        a random window via the '' in title substring match."""
+        windows = [
+            {'title': 'Some App', 'wm_class': 'someapp',
+             'x': 100, 'y': 50, 'focused': True},
+        ]
+        result = wo.resolve_window_offset(
+            '', windows=windows, title='No Such Window',
+        )
+        assert result == (0, 0)
