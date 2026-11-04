@@ -113,7 +113,47 @@ or not unit-scale. Stop and investigate before building on the origin value.
 - **"typing feels wrong"** → click-probe has an input target; focus it, type,
   and inspect the title for event counts.
 
-## Extending
+## Recording ordinary pointer use on an X11 workstation
+
+`record_pointer.py` is a standalone research recorder for the local X11 desktop
+(for example, Patrick's Cinnamon workstation). It is not a GNOME Wayland input
+backend and does not change Tine's normal commands. It needs `python-xlib` and the
+X server's RECORD extension. Those are already available on Patrick's workstation.
+
+Run it in a terminal immediately before the activity you want to capture:
+
+```sh
+python research/probes/record_pointer.py --seconds 600 --output /tmp/pointer-session.jsonl
+```
+
+Wait for `RECORDING`, use the mouse normally, then return to the terminal and
+press Ctrl+C. It also stops automatically after the selected duration (10 minutes
+by default, at most one hour). `STOPPED` confirms that the file is complete. No
+recording starts merely by installing or reading the script.
+
+The recorder subscribes only to mouse motion and button press/release events.
+It records the whole X11 desktop, including browser chrome and other windows:
+positions, timing, button numbers (including wheel buttons), plus display size.
+It does not request keyboard events, window titles, URLs, page text, screenshots,
+cookies, or passwords. It uses no browser extension, page script, browser
+debugging connection, or HTTP requests. The output is a private JSONL file and
+existing files are never overwritten. Without `--output`, files go under
+`pointer-captures/` in the current directory; keep personal captures out of git.
+
+These are desktop coordinates and X server event timings, not a recording of what
+the website received. Through a VNC viewer they describe the local pointer; the
+remote browser may see different coordinates and timing. `t_ms` starts at the
+first pointer event. An `end` record marks successful shutdown; a file without
+one is partial. Start only when you intend to record, and stop before unrelated
+activity. Analysis can compare paths, pauses, speed and click timing with Tine
+without making further requests to a shopping site.
+
+The integration tests launch their own Xvfb display and inject events there,
+including keyboard events to prove they are excluded. They never inject events
+into the real desktop. Set `TINE_TEST_XVFB` to an extracted Xvfb executable if it
+is not on PATH, then run `pytest tests/test_record_pointer.py`.
+
+## Extending the browser probes
 
 Each probe follows the same pattern: encode state in `document.title` so a
 second machine can read it over SSH via `tine windows`. If you add a new
