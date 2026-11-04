@@ -38,6 +38,31 @@ def test_event_allowlist_and_server_clock_wrap():
     ]
 
 
+def test_server_ending_early_is_not_reported_as_time_limit(monkeypatch, tmp_path):
+    # Model a clean EndOfData from the backend, without using a real display.
+    def connection(name):
+        return SimpleNamespace(
+            has_extension=lambda name: True,
+            record_create_context=lambda *args: 1,
+            sync=lambda: None,
+            flush=lambda: None,
+            screen=lambda: SimpleNamespace(width_in_pixels=800, height_in_pixels=600),
+            record_enable_context=lambda context, receive: receive(
+                SimpleNamespace(category=recorder.record.StartOfData)),
+            record_disable_context=lambda context: None,
+            record_free_context=lambda context: None,
+            close=lambda: None,
+        )
+    monkeypatch.setenv("DISPLAY", ":99")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    monkeypatch.setattr(recorder.display, "Display", connection)
+    path = tmp_path / "early.jsonl"
+    recorder.record_pointer(path, 600)
+    end = json.loads(path.read_text().splitlines()[-1])
+    assert end["reason"] == "server_stopped"
+    assert end["duration_seconds"] < 5
+
+
 @pytest.fixture
 def isolated_x11():
     executable = os.environ.get("TINE_TEST_XVFB") or shutil.which("Xvfb")

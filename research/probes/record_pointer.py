@@ -77,7 +77,7 @@ def record_pointer(output, seconds):
     worker = None
     old_handlers = {}
     began = time.monotonic()
-    reason = "time_limit"
+    reason = "server_stopped"
     try:
         if not control.has_extension("RECORD"):
             raise RuntimeError("The X server does not provide the RECORD extension")
@@ -146,7 +146,8 @@ def record_pointer(output, seconds):
             began = time.monotonic()
             print(f"RECORDING pointer only: {output}", flush=True)
             print(f"Stop with Ctrl+C; automatic stop after {seconds:g} seconds.", flush=True)
-            stop.wait(seconds)
+            if not stop.wait(seconds):
+                reason = "time_limit"
             control.record_disable_context(context)
             control.flush()
             worker.join(5)

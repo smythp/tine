@@ -62,6 +62,7 @@ shards/
 # Tine runtime state
 ~/.cache/tine/
 /tmp/tine-inputd.*
+pointer-captures/
 
 # Launch planning — not for public repo
 LAUNCH_POSTS.md
