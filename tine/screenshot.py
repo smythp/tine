@@ -6,6 +6,7 @@ grid_overlay() draws a labeled coordinate grid on a screenshot.
 list_windows() returns window geometry via the ListWindows D-Bus method.
 """
 
+import ast
 import json
 import os
 import re
@@ -21,6 +22,25 @@ DBUS_DEST = 'org.gnome.Shell'
 DBUS_PATH = '/org/gnome/OCRScreenshot'
 DBUS_IFACE = 'org.gnome.OCRScreenshot'
 
+# GLib excludes vertical tab from the whitespace it skips between tokens.
+_GVARIANT_WHITESPACE = ' \t\n\r\f'
+_SURROGATE = re.compile(r'[\ud800-\udfff]')
+
+# gdbus prints ListWindows as a one-element GVariant tuple. Match the
+# quotes and escapes it can print before handing the string to Python.
+_LIST_WINDOWS_TUPLE = re.compile(rf"""
+    \([{_GVARIANT_WHITESPACE}]*
+    (?P<string>
+        (?P<quote>['"])
+        (?:
+            (?!(?P=quote)) [^\\\x00-\x1f\x7f]
+            | \\ (?: [abfnrtv'"\\] | u[0-9a-fA-F]{{4}} | U[0-9a-fA-F]{{8}} )
+        )*
+        (?P=quote)
+    )
+    [{_GVARIANT_WHITESPACE}]*,[{_GVARIANT_WHITESPACE}]*\)
+""", re.VERBOSE)
+
 
 def _gdbus_call(method, *args):
     """Call a D-Bus method on the OCRScreenshot interface."""
@@ -32,8 +52,9 @@ def _gdbus_call(method, *args):
     ] + list(args)
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
     if result.returncode != 0:
-        raise RuntimeError(f'D-Bus call {method} failed: {result.stderr.strip()}')
-    return result.stdout.strip()
+        # Service error messages can contain window titles.
+        raise RuntimeError(f'D-Bus call {method} failed (exit status {result.returncode})')
+    return result.stdout.strip(_GVARIANT_WHITESPACE)
 
 
 def capture(output_path=None):
@@ -85,30 +106,48 @@ def list_windows():
 
     Raises:
         RuntimeError: If the D-Bus call fails.
+        json.JSONDecodeError: If the reply can't be parsed.
     """
     stdout = _gdbus_call('ListWindows')
 
-    # gdbus returns: ('json_string',)
-    # Extract the JSON string from between the quotes
-    match = re.search(r"\('(.*)'\s*,\s*\)", stdout, re.DOTALL)
-    if match:
-        json_str = match.group(1)
-        # Unescape GVariant single-quoted string escaping:
-        # \' → '  and  \\ → \
-        unescaped = []
-        i = 0
-        while i < len(json_str):
-            if json_str[i] == '\\' and i + 1 < len(json_str) and json_str[i + 1] in ('\\', "'"):
-                unescaped.append(json_str[i + 1])
-                i += 2
-            else:
-                unescaped.append(json_str[i])
-                i += 1
-        json_str = ''.join(unescaped)
-    else:
-        json_str = stdout
+    if stdout.startswith('('):
+        match = _LIST_WINDOWS_TUPLE.fullmatch(stdout)
+        if match is None:
+            raise json.JSONDecodeError('Invalid ListWindows tuple', '', 0)
+        try:
+            payload = ast.literal_eval(match['string'])
+        except (SyntaxError, ValueError):
+            # A SyntaxError from literal_eval can include the original reply.
+            payload = None
+        # GVariant strings contain UTF-8 and cannot contain NUL.
+        if payload is None or '\x00' in payload or _SURROGATE.search(payload):
+            raise json.JSONDecodeError('Invalid ListWindows tuple', '', 0)
+        stdout = payload
 
-    return json.loads(json_str)
+    try:
+        windows = json.loads(stdout)
+    except json.JSONDecodeError as error:
+        # Keep the reason and location without attaching the window titles.
+        error.doc = ''
+        raise error.with_traceback(None) from None
+
+    if not isinstance(windows, list) or any(not isinstance(window, dict) for window in windows):
+        raise json.JSONDecodeError('ListWindows payload must be a list of objects', '', 0)
+
+    # json.loads combines valid surrogate pairs, but leaves lone surrogates
+    # that cannot be written to UTF-8 output.
+    pending = [windows]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(value)
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, str) and _SURROGATE.search(value):
+            raise json.JSONDecodeError('ListWindows payload contains invalid Unicode', '', 0)
+
+    return windows
 
 
 def annotate(image_path, ref_cache, output_path=None, scale=1.0):
