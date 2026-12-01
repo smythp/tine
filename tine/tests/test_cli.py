@@ -982,6 +982,28 @@ class TestWindowsCommand:
         out = capsys.readouterr().out
         assert 'no windows' in out.lower() or out.strip() == ''
 
+    def test_windows_gdbus_failure_omits_service_stderr(self, monkeypatch, capsys):
+        import subprocess
+
+        import tine.cli as cli_mod
+
+        def fake_run(cmd, **kwargs):
+            return subprocess.CompletedProcess(
+                cmd, 7, stdout='', stderr='GDBus.Error: Private window title\n',
+            )
+
+        monkeypatch.setattr(subprocess, 'run', fake_run)
+
+        with pytest.raises(SystemExit) as exc:
+            cli_mod.main(['windows'])
+
+        assert exc.value.code == 1
+        out, err = capsys.readouterr()
+        assert out == ''
+        assert 'ListWindows' in err
+        assert 'exit status 7' in err
+        assert 'Private window title' not in err
+
 
 # ---------------------------------------------------------------------------
 # Argument parsing — focus

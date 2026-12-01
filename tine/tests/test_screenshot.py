@@ -874,6 +874,39 @@ class TestListWindows:
             list_windows()
 
     @pytest.mark.parametrize('reply', [
+        "('[' ']',)",
+        """('['"]",)""",
+        "(('[]'),)",
+        "(('[]',))",
+        "(r'[]',)",
+        "(u'[]',)",
+        "('''[]''',)",
+        "('[]',) # comment",
+        "(b'[]',)",
+        "('[]')",
+        "('[]', '[]')",
+        r"('\x5b\x5d',)",
+    ])
+    def test_list_windows_rejects_malformed_tuples(self, monkeypatch, reply):
+        from tine import screenshot
+
+        monkeypatch.setattr(screenshot, '_gdbus_call', lambda method: reply)
+
+        with pytest.raises(json.JSONDecodeError, match='Invalid ListWindows tuple'):
+            screenshot.list_windows()
+
+    @pytest.mark.parametrize('payload', ['{}', 'null', '"[]"', '[{}, []]', '[null]'])
+    @pytest.mark.parametrize('wrapped', [False, True])
+    def test_list_windows_requires_an_array_of_objects(self, monkeypatch, payload, wrapped):
+        from tine import screenshot
+
+        reply = f"('{payload}',)" if wrapped else payload
+        monkeypatch.setattr(screenshot, '_gdbus_call', lambda method: reply)
+
+        with pytest.raises(json.JSONDecodeError, match='list of objects'):
+            screenshot.list_windows()
+
+    @pytest.mark.parametrize('reply', [
         r'''("[{\"title\":\"Private window title\"}]"''',
         r'''("[{\"title\":\"Private window title\"}",)''',
     ])

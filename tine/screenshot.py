@@ -22,6 +22,21 @@ DBUS_DEST = 'org.gnome.Shell'
 DBUS_PATH = '/org/gnome/OCRScreenshot'
 DBUS_IFACE = 'org.gnome.OCRScreenshot'
 
+# gdbus prints ListWindows as a one-element GVariant tuple. Match the
+# quotes and escapes it can print before handing the string to Python.
+_LIST_WINDOWS_TUPLE = re.compile(r"""
+    \(\s*
+    (?P<string>
+        (?P<quote>['"])
+        (?:
+            (?!(?P=quote)) [^\\\x00-\x1f\x7f]
+            | \\ (?: [abfnrtv'"\\] | u[0-9a-fA-F]{4} | U[0-9a-fA-F]{8} )
+        )*
+        (?P=quote)
+    )
+    \s*,\s*\)
+""", re.VERBOSE | re.ASCII)
+
 
 def _gdbus_call(method, *args):
     """Call a D-Bus method on the OCRScreenshot interface."""
@@ -33,7 +48,8 @@ def _gdbus_call(method, *args):
     ] + list(args)
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
     if result.returncode != 0:
-        raise RuntimeError(f'D-Bus call {method} failed: {result.stderr.strip()}')
+        # Service error messages can contain window titles.
+        raise RuntimeError(f'D-Bus call {method} failed (exit status {result.returncode})')
     return result.stdout.strip()
 
 
@@ -90,24 +106,29 @@ def list_windows():
     """
     stdout = _gdbus_call('ListWindows')
 
-    # The printed GVariant (s) tuple uses Python-compatible string escaping.
-    # gdbus can use either quote style around the JSON string.
     if stdout.startswith('('):
-        try:
-            reply = ast.literal_eval(stdout)
-        except (SyntaxError, ValueError):
-            reply = None
-        if not isinstance(reply, tuple) or len(reply) != 1 or not isinstance(reply[0], str):
-            # A SyntaxError from literal_eval can include the original reply.
+        match = _LIST_WINDOWS_TUPLE.fullmatch(stdout)
+        if match is None:
             raise json.JSONDecodeError('Invalid ListWindows tuple', '', 0)
-        stdout = reply[0]
+        try:
+            payload = ast.literal_eval(match['string'])
+        except (SyntaxError, ValueError):
+            # A SyntaxError from literal_eval can include the original reply.
+            payload = None
+        if payload is None:
+            raise json.JSONDecodeError('Invalid ListWindows tuple', '', 0)
+        stdout = payload
 
     try:
-        return json.loads(stdout)
+        windows = json.loads(stdout)
     except json.JSONDecodeError as error:
         # Keep the reason and location without attaching the window titles.
         error.doc = ''
         raise error.with_traceback(None) from None
+
+    if not isinstance(windows, list) or any(not isinstance(window, dict) for window in windows):
+        raise json.JSONDecodeError('ListWindows payload must be a list of objects', '', 0)
+    return windows
 
 
 def annotate(image_path, ref_cache, output_path=None, scale=1.0):
