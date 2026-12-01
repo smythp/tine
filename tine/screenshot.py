@@ -6,6 +6,7 @@ grid_overlay() draws a labeled coordinate grid on a screenshot.
 list_windows() returns window geometry via the ListWindows D-Bus method.
 """
 
+import ast
 import json
 import os
 import re
@@ -85,30 +86,28 @@ def list_windows():
 
     Raises:
         RuntimeError: If the D-Bus call fails.
+        json.JSONDecodeError: If the reply can't be parsed.
     """
     stdout = _gdbus_call('ListWindows')
 
-    # gdbus returns: ('json_string',)
-    # Extract the JSON string from between the quotes
-    match = re.search(r"\('(.*)'\s*,\s*\)", stdout, re.DOTALL)
-    if match:
-        json_str = match.group(1)
-        # Unescape GVariant single-quoted string escaping:
-        # \' → '  and  \\ → \
-        unescaped = []
-        i = 0
-        while i < len(json_str):
-            if json_str[i] == '\\' and i + 1 < len(json_str) and json_str[i + 1] in ('\\', "'"):
-                unescaped.append(json_str[i + 1])
-                i += 2
-            else:
-                unescaped.append(json_str[i])
-                i += 1
-        json_str = ''.join(unescaped)
-    else:
-        json_str = stdout
+    # The printed GVariant (s) tuple uses Python-compatible string escaping.
+    # gdbus can use either quote style around the JSON string.
+    if stdout.startswith('('):
+        try:
+            reply = ast.literal_eval(stdout)
+        except (SyntaxError, ValueError):
+            reply = None
+        if not isinstance(reply, tuple) or len(reply) != 1 or not isinstance(reply[0], str):
+            # A SyntaxError from literal_eval can include the original reply.
+            raise json.JSONDecodeError('Invalid ListWindows tuple', '', 0)
+        stdout = reply[0]
 
-    return json.loads(json_str)
+    try:
+        return json.loads(stdout)
+    except json.JSONDecodeError as error:
+        # Keep the reason and location without attaching the window titles.
+        error.doc = ''
+        raise error.with_traceback(None) from None
 
 
 def annotate(image_path, ref_cache, output_path=None, scale=1.0):

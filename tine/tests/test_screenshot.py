@@ -23,15 +23,7 @@ from tine.refs import save_ref_cache
 
 
 def test_list_windows_json_with_parentheses_in_title(monkeypatch):
-    """list_windows() should parse JSON even if title contains ")".
-
-    gdbus wraps the returned JSON in a GVariant tuple: ('...json...',)
-    The current regex in tine.screenshot.list_windows is greedy:
-        re.search(r"\('(.*)'\s*,\s*\)", ...)
-
-    If the JSON contains a ')' character, it can match past the real closing
-    ")" and/or truncate incorrectly, causing json.loads to fail.
-    """
+    """A closing parenthesis inside a title is part of the JSON string."""
     import subprocess
 
     windows_json = json.dumps([
@@ -63,15 +55,8 @@ def test_list_windows_json_with_parentheses_in_title(monkeypatch):
     assert windows[0]['title'] == 'Hello ) world'
 
 
-def test_list_windows_json_with_trailing_parenthesis_in_title_breaks_regex(monkeypatch):
-    """More direct regression: a title ending with ')' triggers regex ambiguity.
-
-    This constructs a JSON string whose final character before the gdbus tuple
-    close is ')'. A greedy (.*) can consume too much and include the closing
-    tuple characters, which makes json.loads raise JSONDecodeError.
-
-    Expected behavior: still returns parsed JSON.
-    """
+def test_list_windows_json_with_trailing_parenthesis_in_title(monkeypatch):
+    """A title can end with a closing parenthesis."""
     import subprocess
 
     windows_json = json.dumps([
@@ -830,14 +815,43 @@ class TestListWindows:
         assert windows[0]['focused'] is True
         assert windows[1]['title'] == 'Calculator'
 
-    def test_list_windows_empty(self, monkeypatch):
+    def test_list_windows_double_quoted_gdbus_reply(self, monkeypatch):
+        """gdbus uses double quotes when the JSON contains an apostrophe."""
+        import subprocess
+
+        # Captured from gdbus with a synthetic ListWindows response.
+        reply = (
+            r'''("[{\"title\":\"Editor's (draft) at C:\\\\Notes\",\"wm_class\":\"example.Editor\",'''
+            r'''\"app_id\":\"example.Editor\",\"x\":10,\"y\":20,\"width\":800,\"height\":600,\"focused\":true},'''
+            r'''{\"title\":\"Terminal\",\"wm_class\":\"example.Editor\",\"app_id\":\"example.Editor\",'''
+            r'''\"x\":10,\"y\":20,\"width\":800,\"height\":600,\"focused\":false}]",)'''
+            '\n'
+        )
+
+        def fake_run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout=reply, stderr='')
+
+        monkeypatch.setattr(subprocess, 'run', fake_run)
+        from tine.screenshot import list_windows
+
+        assert list_windows() == [
+            {'title': "Editor's (draft) at C:\\Notes", 'wm_class': 'example.Editor',
+             'app_id': 'example.Editor', 'x': 10, 'y': 20,
+             'width': 800, 'height': 600, 'focused': True},
+            {'title': 'Terminal', 'wm_class': 'example.Editor',
+             'app_id': 'example.Editor', 'x': 10, 'y': 20,
+             'width': 800, 'height': 600, 'focused': False},
+        ]
+
+    @pytest.mark.parametrize('reply', ["('[]',)\n", '[]\n'])
+    def test_list_windows_empty(self, monkeypatch, reply):
         """list_windows() returns [] when no windows open."""
         import subprocess
 
         def fake_run(cmd, **kwargs):
             return type('R', (), {
                 'returncode': 0,
-                'stdout': "('[]',)\n",
+                'stdout': reply,
                 'stderr': '',
             })()
 
@@ -859,15 +873,29 @@ class TestListWindows:
         with pytest.raises(RuntimeError):
             list_windows()
 
+    @pytest.mark.parametrize('reply', [
+        r'''("[{\"title\":\"Private window title\"}]"''',
+        r'''("[{\"title\":\"Private window title\"}",)''',
+    ])
+    def test_list_windows_parse_error_omits_titles(self, monkeypatch, reply):
+        import traceback
+
+        from tine import screenshot
+
+        monkeypatch.setattr(screenshot, '_gdbus_call', lambda method: reply)
+
+        with pytest.raises(json.JSONDecodeError) as exc:
+            screenshot.list_windows()
+
+        assert 'Private window title' not in ''.join(traceback.format_exception(exc.value))
+        assert exc.value.doc == ''
+
     def test_list_windows_apostrophe_in_title(self, monkeypatch):
         """list_windows() handles GVariant escaping for titles with apostrophes."""
         import subprocess
 
-        # GVariant escapes ' as \' inside single-quoted strings
-        # The actual JSON has a literal apostrophe, but gdbus wraps it
+        # A single-quoted GVariant can escape an apostrophe as \'.
         def fake_run(cmd, **kwargs):
-            # Simulate gdbus output for a title "Don't Panic"
-            # gdbus wraps in (' ... ',) and escapes internal ' as \'
             raw = """('[{"title":"Don\\'t Panic","wm_class":"org.gnome.TextEditor","app_id":"org.gnome.TextEditor","x":100,"y":100,"width":800,"height":600,"focused":true}]',)"""
             return type('R', (), {
                 'returncode': 0,
