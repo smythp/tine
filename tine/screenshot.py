@@ -22,20 +22,24 @@ DBUS_DEST = 'org.gnome.Shell'
 DBUS_PATH = '/org/gnome/OCRScreenshot'
 DBUS_IFACE = 'org.gnome.OCRScreenshot'
 
+# GLib excludes vertical tab from the whitespace it skips between tokens.
+_GVARIANT_WHITESPACE = ' \t\n\r\f'
+_SURROGATE = re.compile(r'[\ud800-\udfff]')
+
 # gdbus prints ListWindows as a one-element GVariant tuple. Match the
 # quotes and escapes it can print before handing the string to Python.
-_LIST_WINDOWS_TUPLE = re.compile(r"""
-    \(\s*
+_LIST_WINDOWS_TUPLE = re.compile(rf"""
+    \([{_GVARIANT_WHITESPACE}]*
     (?P<string>
         (?P<quote>['"])
         (?:
             (?!(?P=quote)) [^\\\x00-\x1f\x7f]
-            | \\ (?: [abfnrtv'"\\] | u[0-9a-fA-F]{4} | U[0-9a-fA-F]{8} )
+            | \\ (?: [abfnrtv'"\\] | u[0-9a-fA-F]{{4}} | U[0-9a-fA-F]{{8}} )
         )*
         (?P=quote)
     )
-    \s*,\s*\)
-""", re.VERBOSE | re.ASCII)
+    [{_GVARIANT_WHITESPACE}]*,[{_GVARIANT_WHITESPACE}]*\)
+""", re.VERBOSE)
 
 
 def _gdbus_call(method, *args):
@@ -50,7 +54,7 @@ def _gdbus_call(method, *args):
     if result.returncode != 0:
         # Service error messages can contain window titles.
         raise RuntimeError(f'D-Bus call {method} failed (exit status {result.returncode})')
-    return result.stdout.strip()
+    return result.stdout.strip(_GVARIANT_WHITESPACE)
 
 
 def capture(output_path=None):
@@ -115,7 +119,8 @@ def list_windows():
         except (SyntaxError, ValueError):
             # A SyntaxError from literal_eval can include the original reply.
             payload = None
-        if payload is None:
+        # GVariant strings contain UTF-8 and cannot contain NUL.
+        if payload is None or '\x00' in payload or _SURROGATE.search(payload):
             raise json.JSONDecodeError('Invalid ListWindows tuple', '', 0)
         stdout = payload
 
@@ -128,6 +133,20 @@ def list_windows():
 
     if not isinstance(windows, list) or any(not isinstance(window, dict) for window in windows):
         raise json.JSONDecodeError('ListWindows payload must be a list of objects', '', 0)
+
+    # json.loads combines valid surrogate pairs, but leaves lone surrogates
+    # that cannot be written to UTF-8 output.
+    pending = [windows]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(value)
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, str) and _SURROGATE.search(value):
+            raise json.JSONDecodeError('ListWindows payload contains invalid Unicode', '', 0)
+
     return windows
 
 

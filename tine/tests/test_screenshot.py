@@ -886,6 +886,15 @@ class TestListWindows:
         "('[]')",
         "('[]', '[]')",
         r"('\x5b\x5d',)",
+        "(\v'[]',)",
+        "('[]'\v,)",
+        "('[]',\v)",
+        r'''('[{"title":"\ud800"}]',)''',
+        r'''("[{\"title\":\"\U0000DFFF\"}]",)''',
+        r'''('[{"title":"\ud83d\ude42"}]',)''',
+        r'''('[{"title":"\U00110000"}]',)''',
+        r"('\u0000[]',)",
+        r"('[]\U00000000',)",
     ])
     def test_list_windows_rejects_malformed_tuples(self, monkeypatch, reply):
         from tine import screenshot
@@ -894,6 +903,66 @@ class TestListWindows:
 
         with pytest.raises(json.JSONDecodeError, match='Invalid ListWindows tuple'):
             screenshot.list_windows()
+
+    @pytest.mark.parametrize('whitespace', ['\v', '\xa0', '\x1c'])
+    @pytest.mark.parametrize('before_tuple', [True, False])
+    def test_list_windows_rejects_invalid_surrounding_whitespace(
+        self, monkeypatch, whitespace, before_tuple,
+    ):
+        import subprocess
+
+        from tine import screenshot
+
+        reply = f"{whitespace}('[]',)" if before_tuple else f"('[]',){whitespace}"
+
+        def fake_run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout=reply + '\n')
+
+        monkeypatch.setattr(subprocess, 'run', fake_run)
+
+        with pytest.raises(json.JSONDecodeError):
+            screenshot.list_windows()
+
+    def test_list_windows_accepts_gvariant_whitespace(self, monkeypatch):
+        import subprocess
+
+        from tine import screenshot
+
+        whitespace = ' \t\n\r\f'
+        reply = f"{whitespace}({whitespace}'[]'{whitespace},{whitespace}){whitespace}"
+
+        def fake_run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout=reply + '\n')
+
+        monkeypatch.setattr(subprocess, 'run', fake_run)
+
+        assert screenshot.list_windows() == []
+
+    def test_list_windows_keeps_unicode_and_literal_backslashes(self, monkeypatch):
+        from tine import screenshot
+
+        reply = r'''('[\t{"title":"\u00e9 \U0001f642 \\ud83d\\ude42 \\\\ud800"}\n]',)'''
+        monkeypatch.setattr(screenshot, '_gdbus_call', lambda method: reply)
+
+        assert screenshot.list_windows() == [{'title': 'é 🙂 🙂 \\ud800'}]
+
+    @pytest.mark.parametrize('payload', [
+        r'[{"title":"Private window title \ud800"}]',
+        r'[{"metadata":[{"\udfff":null}]}]',
+        r'[{"metadata":["\udfff"]}]',
+    ])
+    @pytest.mark.parametrize('wrapped', [False, True])
+    def test_list_windows_rejects_json_surrogates(self, monkeypatch, payload, wrapped):
+        from tine import screenshot
+
+        reply = "('" + payload.replace('\\', '\\\\') + "',)" if wrapped else payload
+        monkeypatch.setattr(screenshot, '_gdbus_call', lambda method: reply)
+
+        with pytest.raises(json.JSONDecodeError, match='invalid Unicode') as exc:
+            screenshot.list_windows()
+
+        assert 'Private window title' not in str(exc.value)
+        assert exc.value.doc == ''
 
     @pytest.mark.parametrize('payload', ['{}', 'null', '"[]"', '[{}, []]', '[null]'])
     @pytest.mark.parametrize('wrapped', [False, True])
@@ -909,6 +978,7 @@ class TestListWindows:
     @pytest.mark.parametrize('reply', [
         r'''("[{\"title\":\"Private window title\"}]"''',
         r'''("[{\"title\":\"Private window title\"}",)''',
+        r'''('[{"title":"Private window title \ud800"}]',)''',
     ])
     def test_list_windows_parse_error_omits_titles(self, monkeypatch, reply):
         import traceback
